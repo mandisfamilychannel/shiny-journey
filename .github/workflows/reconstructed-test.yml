@@ -1,0 +1,81 @@
+name: YouTube Live Experiment
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 */6 * * *'
+
+concurrency:
+  group: youtube-live
+  cancel-in-progress: false
+
+jobs:
+  stream:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+
+    steps:
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Download video from Internet Archive
+        run: |
+          VIDEO_URL="https://archive.org/download/video-project_202612/Video%20Project.mp4"
+
+          echo "Downloading video..."
+
+          curl -L \
+            --fail \
+            --retry 3 \
+            --retry-delay 5 \
+            -o loop.mp4 \
+            "$VIDEO_URL"
+
+          test -s loop.mp4
+
+          echo "Download complete:"
+          ls -lh loop.mp4
+
+      - name: Validate media
+        run: |
+          ffprobe loop.mp4 || exit 1
+
+      - name: Stream to YouTube
+        env:
+          STREAM_KEY: ${{ secrets.YT_STREAM_KEY }}
+        run: |
+          if [ -z "$STREAM_KEY" ]; then
+            echo "Error: YT_STREAM_KEY secret is missing"
+            exit 1
+          fi
+
+          echo "Starting stream at $(date -u)"
+
+          ffmpeg \
+            -hide_banner \
+            -loglevel info \
+            -stats \
+            -re \
+            -stream_loop -1 \
+            -i loop.mp4 \
+            -c:v libx264 \
+            -preset veryfast \
+            -tune zerolatency \
+            -profile:v high \
+            -level 4.2 \
+            -pix_fmt yuv420p \
+            -b:v 4500k \
+            -maxrate 4500k \
+            -bufsize 9000k \
+            -g 60 \
+            -keyint_min 60 \
+            -sc_threshold 0 \
+            -c:a aac \
+            -b:a 128k \
+            -ar 48000 \
+            -ac 2 \
+            -f flv \
+            "rtmps://a.rtmps.youtube.com/live2/${STREAM_KEY}"
+            
